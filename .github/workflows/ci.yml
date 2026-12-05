@@ -252,6 +252,10 @@ jobs:
       - name: Verify reader persistence and native log configuration
         run: pnpm --filter @ordo/mobile test:reader-performance
 
+      - name: Verify saved server URLs stay on this app's tier
+        run: node scripts/test-hosting.cjs
+        working-directory: apps/mobile
+
       - name: Verify native popup bootstrap layout
         run: pnpm --filter @ordo/mobile check:overlay-layout
 
