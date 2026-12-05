@@ -39,6 +39,12 @@ overrides:
   zod: 4.6.6
   body-parser: 2.4.0
   multer: 2.5.0
+  # cross-spawn Windows batch-file command injection (>=7.1.1), reached through
+  # @expo/cli and react-native dev tooling; ws memory-exhaustion DoS via
+  # unbounded automatic pong responses (8.x >=8.23.0, 7.x >=7.5.14).
+  cross-spawn: 7.1.2
+  ws@7: 7.5.14
+  ws@8: 8.23.1
   # qs bracket-key array-limit bypass and isBuffer DoS (>=6.16.0; express
   # pins an exact qs), uuid v3/v5/v6 buffer bounds (>=11.1.1; the xcode
   # parser under @expo/config-plugins only calls uuid.v4()).
