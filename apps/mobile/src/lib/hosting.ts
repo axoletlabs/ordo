@@ -1,7 +1,7 @@
 /**
  * Cloud vs self-host. Fresh installs talk to ordo Cloud. A saved self-host
- * URL is kept; Cloud API hosts are always the HTTPS Cloud origin of their
- * tier (stable / preview / development).
+ * URL is kept; Cloud API hosts are always the HTTPS Cloud origin of this
+ * app's tier (stable / preview / development), never another tier's.
  */
 import { APP_VARIANT } from "./app-variant";
 
@@ -85,8 +85,15 @@ export function hostingDisplayName(url: string): string {
 }
 
 /**
- * Keep whatever the client already stored. Empty / missing falls back to cloud
- * (or whatever default the caller passes).
+ * Keep whatever the client already stored, except a Cloud origin that belongs
+ * to another tier. Cloud hosts cannot be entered as self-host targets, so such
+ * a saved value is only the default an older build persisted — before the
+ * tiers split, every variant defaulted to the stable door — and following it
+ * would keep a preview or development install on the stable backend. Those
+ * move to this app's tier; the signed-in session does not follow (auth.ts
+ * drops a session saved against a different server), which is correct because
+ * each tier is a separate account database. Empty / missing falls back to the
+ * default.
  */
 export function resolvePersistedServerUrl(
   saved: string | null | undefined,
@@ -94,7 +101,9 @@ export function resolvePersistedServerUrl(
 ): string {
   const trimmed = saved?.trim();
   if (!trimmed) return fallback;
-  return canonicalizeServerUrl(trimmed) ?? fallback;
+  const origin = canonicalizeServerUrl(trimmed) ?? fallback;
+  if (CLOUD_ORIGINS.has(origin) && origin !== DEFAULT_SERVER_URL) return DEFAULT_SERVER_URL;
+  return origin;
 }
 
 /** Cloud is not a self-host destination — send people back to the hosted path. */
