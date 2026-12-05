@@ -898,7 +898,15 @@ jobs:
     # Attaches APKs to the GitHub Release that triggered this run.
     # Stable (Latest): tag vX.Y.Z, pre-release unchecked.
     # Preview (pre-release): tag vX.Y.Z-preview.N, pre-release checked.
-    if: needs.detect.outputs.is_release == 'true'
+    # Exactly one of build_apk / assemble_release runs for a release, so the
+    # other is skipped — and a job that needs a skipped job is skipped itself
+    # unless its condition opts out with !cancelled(). Gate on the result of
+    # whichever builder ran, or the APKs never reach the release (seen on
+    # v0.4.0-preview.1).
+    if: >-
+      !cancelled() &&
+      needs.detect.outputs.is_release == 'true' &&
+      (needs.build_apk.result == 'success' || needs.assemble_release.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
