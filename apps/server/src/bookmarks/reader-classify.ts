@@ -72,6 +72,19 @@ const REJECT_SCHEMA_TYPES = new Set([
   "store",
 ]);
 
+// News pages often add subscription Product/Offer JSON-LD and related-story
+// ItemLists beside their NewsArticle. These secondary schemas must not hide a
+// positive article signal, but still identify non-article pages on their own.
+const ARTICLE_COMPANION_SCHEMA_TYPES = new Set([
+  "product",
+  "productgroup",
+  "individualproduct",
+  "offer",
+  "aggregateoffer",
+  "offercatalog",
+  "itemlist",
+]);
+
 const COMMERCE_CTA = /\b(add to (cart|bag|basket)|buy now|shop now)\b/i;
 
 export interface PageSignals {
@@ -199,7 +212,7 @@ export function hasArticleEvidence(signals: PageSignals): boolean {
   return signals.schemaTypes.some((type) => ARTICLE_SCHEMA_TYPES.has(type));
 }
 
-/** Hard-reject commerce/app page types. Article evidence does not override Product. */
+/** Hard-reject explicit commerce/app page types and unrelated schema-only pages. */
 export function classifyPageSignals(signals: PageSignals): ReaderRejectionReason | null {
   const og = signals.ogType ?? "";
   if (
@@ -211,7 +224,14 @@ export function classifyPageSignals(signals: PageSignals): ReaderRejectionReason
   ) {
     return "not_an_article";
   }
-  if (signals.schemaTypes.some((type) => REJECT_SCHEMA_TYPES.has(type))) {
+  const articleEvidence = hasArticleEvidence(signals);
+  if (
+    signals.schemaTypes.some(
+      (type) =>
+        REJECT_SCHEMA_TYPES.has(type) &&
+        !(articleEvidence && ARTICLE_COMPANION_SCHEMA_TYPES.has(type)),
+    )
+  ) {
     return "not_an_article";
   }
   return null;
