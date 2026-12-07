@@ -855,7 +855,7 @@ jobs:
         run: |
           echo "pruning caches with scope $TAG_REF"
           ids="$(gh api --paginate "repos/${{ github.repository }}/actions/caches?per_page=100" \
-            -q ".actions_caches[] | select(.ref == \"\$TAG_REF\") | .id")"
+            -q ".actions_caches[] | select(.ref == \"$TAG_REF\") | .id")"
           if [[ -z "$ids" ]]; then echo "nothing to prune"; exit 0; fi
           for id in $ids; do
             gh api -X DELETE "repos/${{ github.repository }}/actions/caches/$id" >/dev/null && echo "deleted $id"
