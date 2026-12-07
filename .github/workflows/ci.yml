@@ -835,6 +835,32 @@ jobs:
           overwrite: true
 
 
+  # Tag-scoped caches (refs/tags/*) are never restored: branch runs only match their own
+  # branch scope and the next release builds under a new tag. Each release left ~1.3 GB
+  # behind (gradle-deps + gradle-build + four ccache entries). Delete them once the native
+  # jobs are done, whether they succeeded or not. Branch caches are left alone.
+  prune_caches:
+    name: Prune tag caches
+    needs: [detect, build_apk, build_abi, assemble_release]
+    if: always() && github.repository == 'axoletlabs/ordo' && github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete caches scoped to the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_REF: refs/heads/refs/tags/${{ github.event.release.tag_name }}
+        run: |
+          echo "pruning caches with scope $TAG_REF"
+          ids="$(gh api --paginate "repos/${{ github.repository }}/actions/caches?per_page=100" \
+            -q ".actions_caches[] | select(.ref == \"\$TAG_REF\") | .id")"
+          if [[ -z "$ids" ]]; then echo "nothing to prune"; exit 0; fi
+          for id in $ids; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/caches/$id" >/dev/null && echo "deleted $id"
+          done
+
   package_server:
     needs: [detect, analyze, supply-chain]
     if: github.repository == 'axoletlabs/ordo' && needs.detect.outputs.is_release == 'true'
