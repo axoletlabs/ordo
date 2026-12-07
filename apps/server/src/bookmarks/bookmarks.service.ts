@@ -27,7 +27,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { AppError } from "../common/errors/app-error.js";
 import { FolderAccessService } from "./folder-access.service.js";
 import { TagsService } from "./tags.service.js";
-import { ExtractionService } from "./extraction.service.js";
+import { ExtractionService, type ExtractionTask } from "./extraction.service.js";
 import { provisionalTitle } from "./provisional-title.js";
 import { toBookmarkDto, toBookmarkDetailDto } from "../common/mappers.js";
 import { htmlToSearchText } from "./html-text.js";
@@ -44,6 +44,7 @@ import { findFtsBookmarkIds, ftsBodyQuery, ftsPrefixQuery } from "../prisma/book
 import { isForeignKeyViolation, isRecordNotFound } from "../common/utils/prisma-errors.js";
 import { LibraryCryptoService } from "../crypto/library-crypto.service.js";
 import { isLibraryCiphertext } from "../crypto/library-crypto.js";
+import { LibraryKeyService } from "../crypto/library-key.service.js";
 import { mapCooperative, rankSearchResultsCooperative } from "./cooperative-rank.js";
 
 const LIST_SELECT = {
@@ -150,6 +151,7 @@ export class BookmarksService implements OnApplicationBootstrap {
     private readonly access: FolderAccessService,
     private readonly tags: TagsService,
     private readonly crypto: LibraryCryptoService,
+    private readonly keys: LibraryKeyService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -769,42 +771,53 @@ export class BookmarksService implements OnApplicationBootstrap {
    * batches through the shared queue; because every outcome — ok, unsupported,
    * or failed — stamps the current version, rows are retried at most once per
    * version and never loop within a boot.
+   *
+   * Sealed rows are opened with the owner's server-wrapped key, the same key
+   * exports use, so a pipeline bump reaches encrypted libraries without
+   * waiting for a sign-in that may never come. The cursor visits each stale
+   * row once: a row no key can open is skipped, not fetched on every batch.
    */
   private async refreshStaleExtractions(): Promise<void> {
     try {
+      let cursor: string | null = null;
+      /** Owner id -> server key, or null when the library cannot be opened. */
+      const deks = new Map<string, Buffer | null>();
       for (let batch = 0; batch < REFRESH_MAX_BATCHES; batch += 1) {
-        const stale = await this.prisma.bookmark.findMany({
+        const stale: Array<{ id: string; url: string; userId: string; contentKindOverride: string | null }> =
+          await this.prisma.bookmark.findMany({
           where: {
             fetchStatus: { not: "pending" },
             OR: [
               { extractionVersion: null },
               { extractionVersion: { lt: EXTRACTION_VERSION } },
             ],
+            ...(cursor ? { id: { gt: cursor } } : {}),
           },
           select: { id: true, url: true, userId: true, contentKindOverride: true },
           orderBy: { id: "asc" },
           take: REFRESH_BATCH_SIZE,
         });
         if (stale.length === 0) return;
+        cursor = stale[stale.length - 1]!.id;
 
-        this.extraction.enqueue(
-          stale.flatMap((row) =>
-            isLibraryCiphertext(row.url)
-              ? []
-              : [
-                  {
-                    bookmarkId: row.id,
-                    url: row.url,
-                    userId: row.userId,
-                    mode: "full" as const,
-                    forceArticle: row.contentKindOverride === "article",
-                    priority: "low" as const,
-                  },
-                ],
-          ),
-          false,
-        );
-        await this.extraction.whenIdle();
+        const tasks: ExtractionTask[] = [];
+        for (const row of stale) {
+          const opened = await this.openForRefresh(row, deks);
+          if (!opened) continue;
+          tasks.push({
+            bookmarkId: row.id,
+            url: opened.url,
+            userId: row.userId,
+            mode: "full",
+            forceArticle: row.contentKindOverride === "article",
+            priority: "low",
+            dek: opened.dek,
+          });
+        }
+        if (tasks.length > 0) {
+          this.extraction.enqueue(tasks, false);
+          await this.extraction.whenIdle();
+        }
 
         if (stale.length < REFRESH_BATCH_SIZE) return;
         await new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY_MS));
@@ -814,6 +827,37 @@ export class BookmarksService implements OnApplicationBootstrap {
       );
     } catch (err) {
       this.logger.error(`Stale extraction refresh failed: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Plain rows pass through untouched. Sealed rows are opened with the
+   * owner's server key; null when no key can open them.
+   */
+  private async openForRefresh(
+    row: { id: string; url: string; userId: string },
+    deks: Map<string, Buffer | null>,
+  ): Promise<{ url: string; dek: Buffer | null } | null> {
+    if (!isLibraryCiphertext(row.url)) return { url: row.url, dek: null };
+    if (!deks.has(row.userId)) deks.set(row.userId, await this.serverDek(row.userId));
+    const dek = deks.get(row.userId) ?? null;
+    if (!dek) return null;
+    try {
+      const url = this.crypto.run(dek, () => this.crypto.openBookmark(row).url as string);
+      return isLibraryCiphertext(url) ? null : { url, dek };
+    } catch {
+      return null;
+    }
+  }
+
+  private async serverDek(userId: string): Promise<Buffer | null> {
+    try {
+      return await this.keys.resolveServerDek(userId);
+    } catch (err) {
+      this.logger.warn(
+        `Stale extraction refresh cannot open the library for ${userId}: ${(err as Error).message}`,
+      );
+      return null;
     }
   }
 
