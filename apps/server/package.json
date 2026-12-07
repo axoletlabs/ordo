@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:bookmark-title": "node scripts/test-bookmark-title.cjs",
     "test:reader-classify": "node scripts/test-reader-classify.cjs",
+    "test:stale-refresh": "node scripts/test-stale-refresh.cjs",
     "db:generate": "DATABASE_URL=\"file:./ordo.db\" prisma generate",
     "db:migrate": "DATABASE_URL=\"file:./ordo.db\" prisma migrate deploy",
     "db:setup": "DATABASE_URL=\"file:./ordo.db\" prisma generate && DATABASE_URL=\"file:./ordo.db\" prisma migrate deploy",
