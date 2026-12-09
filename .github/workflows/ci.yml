@@ -566,7 +566,7 @@ jobs:
         with:
           name: ordo-apk-${{ needs.detect.outputs.updates_channel }}
           path: apps/mobile/android/app/build/outputs/apk/release/*.apk
-          retention-days: 14
+          retention-days: 1
           overwrite: true
 
   # Published releases: one runner per ABI instead of one runner compiling
@@ -831,7 +831,7 @@ jobs:
         with:
           name: ordo-apk-${{ needs.detect.outputs.updates_channel }}
           path: ${{ runner.temp }}/release/*.apk
-          retention-days: 14
+          retention-days: 1
           overwrite: true
 
 
