@@ -19,7 +19,6 @@ import type {
   MfaStatusDto,
   HealthDto,
   ServerInfoDto,
-  TelemetryHeartbeatResponse,
   SessionDto,
   TagDto,
   TotpBeginDto,
@@ -49,7 +48,6 @@ import type {
   UpdateTagInput,
   CreateTagInput,
   ChangeServerNameInput,
-  TelemetryHeartbeatInput,
 } from "./schemas/index.js";
 
 export const API_PREFIX = "/api";
@@ -602,18 +600,6 @@ export const ServerRoutes = {
     query: {} as Empty,
     params: {} as Empty,
     response: {} as ServerInfoDto,
-  },
-} satisfies Record<string, RouteDef>;
-
-// ---------- Telemetry (anonymous install ping to ordo Cloud) ----------
-export const TelemetryRoutes = {
-  heartbeat: {
-    path: `${API_PREFIX}/telemetry/heartbeat`,
-    method: "POST",
-    body: {} as TelemetryHeartbeatInput,
-    query: {} as Empty,
-    params: {} as Empty,
-    response: {} as TelemetryHeartbeatResponse,
   },
 } satisfies Record<string, RouteDef>;
 

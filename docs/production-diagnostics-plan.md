@@ -34,7 +34,7 @@ The most recent phone report contains a native host exception caused by an inval
 
 Current privacy is insufficient for the proposed feature. A direct test of the actual `redactDiagnosticText` function passed through bare IPv4/IPv6 addresses, content URIs, local file paths, private hostnames, and arbitrary article text. Existing URL/email tests pass. Adding more regex replacements would still leave arbitrary text unsafe.
 
-Existing stable-build cloud telemetry is a separate subsystem (`src/lib/telemetry.ts`, `telemetry-policy.ts`, `docs/telemetry.md`) with an install identifier and coarse counters. Diagnostics must never reuse that identifier or pipeline. Describe this feature as “diagnostic reports stay on your device until you export,” not “the app never sends anything.” A diagnostics switch must not silently change unrelated telemetry behavior.
+Stable-build install telemetry, a separate subsystem with an install identifier and coarse counters when this plan was written, has since been removed. Diagnostics never reused that identifier or pipeline. Describe this feature as “diagnostic reports stay on your device until you export,” not “the app never sends anything.” A diagnostics switch must not silently change unrelated network behavior.
 
 ## 3. Settings and reporting flow
 

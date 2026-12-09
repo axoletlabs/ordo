@@ -9,7 +9,7 @@ import { normalizeAdBlockAllowedHosts } from "../lib/browser-ad-blocking";
 import { setHapticsEnabled as applyHapticsEnabled } from "../lib/haptics";
 import { syncQuickShareFlags } from "../lib/share-targets";
 import { canonicalizeServerUrl, DEFAULT_SERVER_URL, resolvePersistedServerUrl } from "../lib/hosting";
-import { prefsGet, prefsSet, StorageKeys } from "../lib/storage";
+import { prefsDelete, prefsGet, prefsSet, StorageKeys } from "../lib/storage";
 import type { ThemeMode } from "../theme/theme";
 import { APP_COLOR } from "../theme/material-colors";
 import { normalizeAppColor } from "../theme/app-colors";
@@ -147,6 +147,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       hydrated: true,
     });
     applyHapticsEnabled(get().hapticsEnabled);
+    // Install telemetry is gone. A build that still has its install id and
+    // counters on disk loses them here.
+    void prefsDelete(StorageKeys.TELEMETRY);
     if (saved && ("navigationStyle" in saved || "showNavigationLabels" in saved)) {
       // One-release cleanup: drop keys from the removed navigation-style
       // settings so the persisted blob reflects the live shape.

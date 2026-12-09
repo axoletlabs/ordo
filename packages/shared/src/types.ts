@@ -279,10 +279,6 @@ export interface HealthDto {
   status: "ok";
 }
 
-export interface TelemetryHeartbeatResponse {
-  ok: true;
-}
-
 export interface ApiError {
   code: string;
   message: string;

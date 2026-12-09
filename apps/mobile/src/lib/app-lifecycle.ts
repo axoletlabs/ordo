@@ -10,7 +10,6 @@ import { AppState, Platform } from "react-native";
 import type { AppStateStatus } from "react-native";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import { cancelProactiveRefresh, ensureFreshAccessToken } from "./api/client";
-import { recordForeground } from "./telemetry";
 import { useAuthStore } from "../store/auth";
 import { resumePendingDeletes } from "./undoable-delete";
 
@@ -30,7 +29,6 @@ async function onBecameActive() {
   } catch {
     /* ensureFresh already swallows refresh failures into a result union */
   }
-  void recordForeground();
   if (lastState === "active") setNativeFocused(true);
 }
 

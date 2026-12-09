@@ -10,7 +10,7 @@
 
 Download the Android app from [Releases](https://github.com/axoletlabs/ordo/releases) and sign in. New installs use [ordo Cloud](https://ordo-cloud.axolet.com).
 
-The app sends anonymous daily counts to ordo Cloud: an install ID plus opens, timeouts, server errors, and sign-in failures for the day. Nothing else — no account, email, device name, server URL, app version, platform, or hosting mode. A server you host does not receive these counts. See [docs/telemetry.md](docs/telemetry.md) for the exact payload.
+The app has no install telemetry: it sends no install ID and no counts of opens, timeouts, server errors, or sign-in failures, to ordo Cloud or to a server you host.
 
 To run from source you need Node.js 22.13+ and [pnpm](https://pnpm.io) 11:
 
@@ -90,7 +90,6 @@ apps/mobile       Expo app
 
 ## Docs
 
-- [docs/telemetry.md](docs/telemetry.md) — exactly what the app reports, and what it deliberately does not
 - [docs/SERVER-SETUP.md](docs/SERVER-SETUP.md) — self-hosting walkthrough: systemd, HTTPS, backups, troubleshooting
 - [docs/RELEASES.md](docs/RELEASES.md) — how releases are built and published
 

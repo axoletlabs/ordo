@@ -9,7 +9,7 @@ const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
  * Double-submit CSRF for cookie sessions. Bearer (Android / Expo) skips it.
- * Safe methods and requests with no access cookie (login, telemetry) skip it.
+ * Safe methods and requests with no access cookie (login) skip it.
  */
 @Injectable()
 export class CsrfGuard implements CanActivate {

@@ -47,7 +47,6 @@ import { ErrorBoundary } from "../src/components/ErrorBoundary";
 import { LaunchSplash } from "../src/components/LaunchSplash";
 import { launchFonts, loadReaderFonts } from "../src/theme/fonts";
 import { IncomingShareHandler } from "../src/components/IncomingShareHandler";
-import { recordColdStart } from "../src/lib/telemetry";
 import { AddBookmarkSheet } from "../src/components/bookmarks/AddBookmarkSheet";
 import { returnToShareSender } from "../src/lib/share-target";
 import { shareSavedToast } from "../src/lib/share-intake";
@@ -321,7 +320,6 @@ function RootProviders() {
       } finally {
         recordDiagnosticOperation("startup", startupFailed ? "failed" : "ok", performance.now() - diagnosticStarted);
         setBooted(true);
-        void recordColdStart();
       }
     })();
     return releaseIsolation;

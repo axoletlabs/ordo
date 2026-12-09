@@ -31,7 +31,7 @@ The recording choice stays on the device and is not synced to an account. Eviden
 
 Saving, copying, or explicitly sharing creates a copy outside Ordo's control. Local deletion cannot remove it. Export staging uses private cache with a content-free filename; completed Android Save As deletes staging immediately. A system share retains at most one pending staging file for up to 15 minutes of JS runtime, replaces it on the next export, and removes orphaned files on startup. OS suspension can delay the timer; startup cleanup covers process death. No broad storage or overlay permission is added.
 
-Existing install telemetry is a separate feature; see [telemetry.md](telemetry.md). Diagnostics neither uploads through that pipeline nor changes its behavior.
+Ordo has no install telemetry or usage analytics. Nothing from diagnostics is uploaded automatically.
 
 ## Coverage and cost limits
 

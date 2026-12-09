@@ -130,5 +130,6 @@ export const StorageKeys = {
   REMINDER_EXACT_ALARM_ASKED: "ordo.reminderExactAlarmAsked",
   /** Leftover from the removed recovery-key prompt; wiped on hydrate. */
   RECOVERY_KEY: "ordo.recoveryKey",
+  /** Leftover from the removed install telemetry (install id and counters); wiped on hydrate. */
   TELEMETRY: "ordo.telemetry",
 } as const;

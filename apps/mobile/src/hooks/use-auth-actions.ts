@@ -18,9 +18,7 @@ import { authApi } from "../lib/api/auth";
 import { useAuthStore } from "../store/auth";
 import { useFolderTokenStore } from "../store/folder-tokens";
 import { qk } from "../lib/api/query-keys";
-import { ApiClientError, cancelProactiveRefresh, scheduleProactiveRefresh } from "../lib/api/client";
-import { countsAsSignInFailure } from "../lib/telemetry-policy";
-import { noteSignInFailure } from "../lib/telemetry";
+import { cancelProactiveRefresh, scheduleProactiveRefresh } from "../lib/api/client";
 
 export function useLogin() {
   const setSession = useAuthStore((s) => s.setSession);
@@ -31,7 +29,6 @@ export function useLogin() {
       setSession(data);
       scheduleProactiveRefresh(data.tokens.expiresIn);
     },
-    onError: noteRejectedSignIn,
   });
 }
 
@@ -190,7 +187,6 @@ export function useLoginMfa() {
       setSession(data);
       scheduleProactiveRefresh(data.tokens.expiresIn);
     },
-    onError: noteRejectedSignIn,
   });
 }
 
@@ -202,12 +198,7 @@ export function useLoginMfaEmailVerify() {
       setSession(data);
       scheduleProactiveRefresh(data.tokens.expiresIn);
     },
-    onError: noteRejectedSignIn,
   });
-}
-
-function noteRejectedSignIn(error: unknown): void {
-  if (error instanceof ApiClientError && countsAsSignInFailure(error.status)) noteSignInFailure();
 }
 
 export function useLogout() {
