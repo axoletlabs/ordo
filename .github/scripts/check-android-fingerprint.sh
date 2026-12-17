@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compare this commit's Android fingerprint with the routing baseline and
 # decide whether the push can OTA or must build an APK. Called by ci.yml's
-# detect job; see docs/RELEASES.md "CI gates and native compatibility".
+# detect job.
 #
 # Inputs (environment):
 #   EVENT_BEFORE            github.event.before — all zeroes on a new branch

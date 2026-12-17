@@ -19,7 +19,7 @@ on:
         default: false
         type: boolean
 
-# Full release/OTA design: docs/RELEASES.md. Invariants a CI edit must keep:
+# Invariants a CI edit must keep:
 # - main never publishes a version; each version is its own release/x.y.z
 #   branch and vX.Y.Z tag, published from that branch (validated below).
 # - OTA (JS-only) runs only on release/* of axoletlabs/ordo; every

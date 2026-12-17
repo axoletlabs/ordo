@@ -1,7 +1,8 @@
 /**
  * Deliberately small list of dedicated advertising hosts. Bundled for offline
  * use; no broad path/DOM rules, analytics lists, remote downloads or script shims.
- * See docs/browser-ad-blocking.md before adding hosts.
+ * Add dedicated ad hosts only, with their subdomains: never generic words, URL paths,
+ * cookie rules or shared content/CDN hosts.
  */
 export const AD_HOSTS = [
   "2mdn.net",
@@ -88,7 +89,7 @@ export function shouldBlockAdNavigation(url: string, pageUrl: string, enabled: b
 
 /** MangaFire places an invisible ad link above the page. Scope this cosmetic
  * rule to its reported popup overlay; regular links and popup APIs stay native.
- * See uBlockOrigin/uAssets#33585 and docs/browser-ad-blocking.md. */
+ * See uBlockOrigin/uAssets#33585. */
 export function browserAdBlockingPageScript(enabled: boolean, allowedHosts: readonly string[]): string {
   return `(function(){
     var host = window.location.hostname.toLowerCase().replace(/\\.+$/, '');

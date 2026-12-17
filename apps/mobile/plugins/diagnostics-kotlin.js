@@ -8,7 +8,7 @@
  *    (diagnosticsApiVersion 2), the pure (JVM-testable) parser/histogram/
  *    view-type/frame-capture types, and sanitized legacy wrappers.
  *
- * Privacy rules (docs/production-diagnostics-plan.md §4): raw logcat/ANR text,
+ * Privacy rules: raw logcat/ANR text,
  * exception messages, thread names, class names, tags, paths, and user strings
  * never leave native code. Own-UID, PID-scoped, time-bounded log reads are
  * parsed on a worker into the five reviewed incident templates and the raw

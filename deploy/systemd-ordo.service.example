@@ -10,7 +10,7 @@
 
 [Unit]
 Description=ordo bookmark server
-Documentation=https://github.com/axoletlabs/ordo/blob/main/docs/SERVER-SETUP.md
+Documentation=https://github.com/axoletlabs/ordo
 After=network-online.target
 Wants=network-online.target
 
