@@ -1293,7 +1293,7 @@ function formatNextSteps({ settings, dbPath, envPath, launch, color = false, com
   lines.push(`  Database    ${dbPath}`);
   if (launch === "detached") lines.push("  Log         apps/server/ordo.log");
   lines.push("  Setup log   apps/server/setup.log");
-  lines.push("  Guide       README.md");
+  lines.push("  Guide       docs/SERVER-SETUP.md");
   lines.push("");
   lines.push(p.dim("  Back up the config and database together."));
   lines.push("");
