@@ -5,7 +5,7 @@
  * syntax/type regressions in the generators), then the pure parser, policy
  * state machine, histogram, view-type vocabulary, and frame-capture
  * cancellation controller are exercised with JVM fakes and the real incident
- * templates from docs/android-rendering-investigation.md.
+ * templates.
  *
  * This validates generated code and pure logic only; it is not Android
  * instrumentation and does not claim device behavior.
@@ -369,8 +369,8 @@ import android.content.SharedPrefStore
 import android.content.StubSharedPreferences
 
 // ── fixtures ────────────────────────────────────────────────────────────
-// Incident lines below reproduce the reviewed templates from
-// docs/android-rendering-investigation.md (synthetic, private-data-free).
+// Incident lines below reproduce the reviewed incident templates
+// (synthetic, private-data-free).
 
 fun wall(hour: Int, minute: Int, second: Int, millis: Int): Long {
   val calendar = java.util.Calendar.getInstance()
