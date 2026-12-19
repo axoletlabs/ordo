@@ -198,20 +198,24 @@ if (alreadyAtVersion) {
 }
 const messageFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ordo-tag-")), "message");
 fs.writeFileSync(messageFile, `${version}\n\n${notes}\n${ota ? "\n<!-- ota -->\n" : ""}`);
-run("git", ["tag", "-a", tag, "-F", messageFile]);
+// --cleanup=whitespace keeps "#" lines: release notes use markdown headings.
+run("git", ["tag", "-a", "--cleanup=whitespace", tag, "-F", messageFile]);
 run("git", ["push", "--atomic", "origin", "main", tag]);
 say(`Pushed main and ${tag}.`);
 
 // --- Wait for CI ------------------------------------------------------------------
 say("\nWaiting for CI to build, verify and publish (about 25 minutes)...");
-const deadline = Date.now() + 120_000;
+const headSha = run("git", ["rev-parse", "HEAD"]);
+const repoName = run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
+const deadline = Date.now() + 180_000;
 let runId = null;
 while (!runId) {
-  if (Date.now() > deadline) fail(`No CI run appeared for ${tag}. Check https://github.com/${run("git", ["remote", "get-url", "origin"]).replace(/\.git$/, "")}/actions.`);
-  runId = run("gh", ["run", "list", "--workflow", "CI", "--event", "push", "--json", "databaseId,headBranch", "--jq", `.[] | select(.headBranch == "${tag}") | .databaseId`]).split("\n")[0] || null;
+  if (Date.now() > deadline) fail(`No CI run appeared for ${tag}. Check https://github.com/${repoName}/actions.`);
+  // Match the commit too: a re-shipped tag name has older runs under it.
+  runId = run("gh", ["run", "list", "--workflow", "CI", "--event", "push", "--json", "databaseId,headBranch,headSha", "--jq", `.[] | select(.headBranch == "${tag}" and .headSha == "${headSha}") | .databaseId`]).split("\n")[0] || null;
   if (!runId) spawnSync("/bin/sleep", ["5"]);
 }
-const runUrl = `https://github.com/${run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])}/actions/runs/${runId}`;
+const runUrl = `https://github.com/${repoName}/actions/runs/${runId}`;
 say(`Run ${runUrl}`);
 if (!live("gh", ["run", "watch", runId, "--exit-status", "--interval", "20"])) {
   fail(
@@ -245,6 +249,6 @@ if (!flags.has("--skip-website")) {
 
 say(`
 ${title} is live.
-  Release  https://github.com/${run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])}/releases/tag/${tag}
+  Release  https://github.com/${repoName}/releases/tag/${tag}
   OTA      ${ota ? "published to matching installs" : "not published (APK only)"}
 `);

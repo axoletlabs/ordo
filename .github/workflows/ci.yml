@@ -687,7 +687,7 @@ jobs:
         run: |
           APK_RUNTIME="$(tr -d '[:space:]' < "$RUNNER_TEMP/runtime/android-runtime-version.txt")"
           HASH="$(node "$GITHUB_WORKSPACE/.github/scripts/generate-android-fingerprint.js" --platform android | jq -r '.hash')"
-          if [[ ! "$APK_RUNTIME" =~ ^[a-f0-9]{40}$" || "$HASH" != "$APK_RUNTIME" ]]; then
+          if [[ ! "$APK_RUNTIME" =~ ^[a-f0-9]{40}$ || "$HASH" != "$APK_RUNTIME" ]]; then
             echo "::error::JS fingerprint $HASH does not match the APK runtime $APK_RUNTIME; refusing an OTA"
             exit 1
           fi
