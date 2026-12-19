@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   detect:
-    if: github.event_name != 'pull_request' && !github.event.deleted
+    if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
