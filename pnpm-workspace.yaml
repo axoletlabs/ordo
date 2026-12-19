@@ -72,3 +72,9 @@ patchedDependencies:
   decode-uri-component@0.5.1: patches/decode-uri-component@0.5.1.patch
   react-native-reanimated@4.5.1: patches/react-native-reanimated@4.5.1.patch
   react-native-webview@13.16.1: patches/react-native-webview@13.16.1.patch
+  # expo-image 57.0.5 dispatches onError inside Glide's failure callback; a
+  # Reanimated layout change in that moment restarts the failed request and
+  # Glide throws "You can't start or clear loads in RequestListener or Target
+  # callbacks", killing the app (expo/expo#50545). The fix (expo/expo#50550)
+  # shipped only in 58.x; this is the same change for 57.0.5.
+  expo-image@57.0.5: patches/expo-image@57.0.5.patch
