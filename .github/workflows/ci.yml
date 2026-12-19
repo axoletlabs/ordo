@@ -2,56 +2,42 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
+    tags: ['v*']
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       build_apk:
-        description: 'Build an arm64 v8a dev APK'
+        description: 'Build an arm64 APK of the current version for testing (Actions artifact, nothing published)'
         required: false
         default: 'false'
         type: boolean
-      force_release_matrix:
-        description: 'Run the release ABI matrix + assemble without publishing (maintenance/warm-up)'
-        required: false
-        default: false
-        type: boolean
 
 # Invariants a CI edit must keep:
-# - main never publishes a version; each version is its own release/x.y.z
-#   branch and vX.Y.Z tag, published from that branch (validated below).
-# - OTA (JS-only) runs only on release/* of axoletlabs/ordo; every
-#   other event builds an APK or stops. Forks never OTA.
-# - JS-only pushes OTA onto the fingerprint of a shipped (or in-flight) APK
-#   on the same branch; a native fingerprint change mints a new APK.
-# - Concurrency groups are per-job, never workflow-wide: a workflow-level
-#   group would cancel an in-flight APK when a later JS-only push starts an
-#   OTA, leaving that native fingerprint with no binary.
+# - A push to main only checks code. Nothing reaches a phone from a push.
+# - A release is a tag on main: vX.Y.Z ships Ordo, vX.Y.Z-preview.N ships
+#   Ordo Preview. The tag run builds, verifies and publishes the GitHub
+#   release with its APKs and the server archive. A failed run publishes
+#   nothing: the release does not exist until the last job creates it.
+# - OTA is opt-in. The ship command marks a tag with "<!-- ota -->"; only then
+#   does the tag run publish a JS bundle, under the runtime of the APK it just
+#   built, so the bundle can only land on a binary with the same native layer.
+# - Forks never publish.
 permissions:
   contents: read
 
-# Stable (vX.Y.Z) and Preview (vX.Y.Z-preview.N) have separate packages and
-# fixed stable/preview OTA channels. Development is a third package, Actions
-# artifacts only: no OTA, published APK updater, or release runtime baseline.
 jobs:
   detect:
     if: github.event_name != 'pull_request' && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
     outputs:
       version: ${{ steps.info.outputs.version }}
       version_code: ${{ steps.info.outputs.version_code }}
-      should_build: ${{ steps.route.outputs.should_build }}
+      channel: ${{ steps.info.outputs.channel }}
       is_release: ${{ steps.info.outputs.is_release }}
-      updates_channel: ${{ steps.info.outputs.updates_channel }}
-      app_variant: ${{ steps.info.outputs.app_variant }}
-      extra_runtime_versions: ${{ steps.eligibility.outputs.extra_runtime_versions }}
-      baseline_sha: ${{ steps.eligibility.outputs.baseline_sha }}
+      prerelease: ${{ steps.info.outputs.prerelease }}
+      ota: ${{ steps.info.outputs.ota }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -59,109 +45,37 @@ jobs:
 
       - name: Gather trigger info
         id: info
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(node -e "console.log(require('./apps/mobile/app.config.js').version)")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          BRANCH="${GITHUB_REF_NAME}"
-          if [ "${{ github.event_name }}" = "release" ]; then
-            # A published tag takes its channel from the version, then the
-            # validate step requires it was published from release/x.y.z.
-            BRANCH=""
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            BRANCH=main
+          CHANNEL=$(node "$GITHUB_WORKSPACE/.github/scripts/validate-release-tag.js" --channel "$VERSION")
+          PRERELEASE=false
+          [[ "$CHANNEL" == "preview" ]] && PRERELEASE=true
+          IS_RELEASE=false
+          OTA=false
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            IS_RELEASE=true
+            TAG="$GITHUB_REF_NAME"
+            node "$GITHUB_WORKSPACE/.github/scripts/validate-release-tag.js" "$TAG" "$VERSION" "$PRERELEASE"
+            # The ship command writes the notes into the tag and marks an
+            # opt-in OTA with a hidden last line.
+            if git tag -l --format='%(contents)' "$TAG" | grep -qx '<!-- ota -->'; then
+              OTA=true
+            fi
           fi
-          CHANNEL=$(node "$GITHUB_WORKSPACE/.github/scripts/validate-release-tag.js" --channel "$VERSION" --branch "$BRANCH")
-          # Manual Actions builds always produce Development, even when the
-          # selected ref is a release branch. Release pushes retain their app
-          # identity so native changes can be valid baselines for later OTA.
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then CHANNEL=development; fi
-          echo "updates_channel=$CHANNEL" >> "$GITHUB_OUTPUT"
-          echo "app_variant=$CHANNEL" >> "$GITHUB_OUTPUT"
-          echo "App variant: $CHANNEL (branch=${BRANCH:-none})"
-          # Each app identity has its own versionCode sequence. Stable counts
-          # stable tags; Preview continues its own sequence across lines.
-          # The full tag history is required for a stable build number.
-          if [ "$CHANNEL" = "development" ]; then
-            VERSION_CODE="${{ github.run_number }}"
-          else
-            VERSION_CODE="$(VERSION="$VERSION" node -e "const {execFileSync}=require('node:child_process'); const {androidBuildNumber}=require('./scripts/release-policy.js'); const tags=execFileSync('git',['tag','--list'],{encoding:'utf8'}).trim().split(/\\s+/); const n=androidBuildNumber(process.env.VERSION,tags); if(n == null || n < 1) { console.error('Cannot determine Android build number from the complete release history'); process.exit(1); } process.stdout.write(String(n))")"
-          fi
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-
-          if [ "${{ github.event_name }}" = "release" ]; then
-            echo "is_release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_release=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # The eligibility check installs dependencies in two worktrees, so it
-      # needs the pnpm store cache; other detect paths skip setup entirely.
-      - name: Setup pnpm and Node.js for the fingerprint check
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
-        uses: ./.github/actions/setup-pnpm-node
-
-      - name: Check Android native fingerprint
-        id: eligibility
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
-        continue-on-error: true
-        # Last-resort cap if createFingerprintAsync never resolves.
-        timeout-minutes: 8
-        env:
-          CURRENT_SHA: ${{ github.sha }}
-          EVENT_BEFORE: ${{ github.event.before }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Don't wait on a leftover .git/index.lock from a fingerprint child
-          # that is still running git status via app.config.js.
-          GIT_OPTIONAL_LOCKS: '0'
-          ORDO_BUILD_BRANCH: ${{ github.ref_name }}
-          EXPO_UPDATES_CHANNEL: ${{ steps.info.outputs.updates_channel }}
-          ORDO_APP_VARIANT: ${{ steps.info.outputs.app_variant }}
-          APP_VERSION: ${{ steps.info.outputs.version }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/check-android-fingerprint.sh"
-
-      - name: Select OTA or APK build
-        id: route
-        env:
-          BUILD_INPUT: ${{ inputs.build_apk }}
-          COMMIT_MSG: ${{ github.event.head_commit.message || github.event.release.body || '' }}
-          # Treat an inconclusive fingerprint check as native-incompatible.
-          NATIVE_CHANGED: ${{ steps.eligibility.outputs.native_changed || 'true' }}
-        run: |
-          MSG="${COMMIT_MSG%%$'\n'*}"
-          REF="$GITHUB_REF"
-          EVENT="$GITHUB_EVENT_NAME"
-          stream=false
-          case "$REF" in
-            refs/heads/release/*) stream=true ;;
-          esac
-          # release/* is included on purpose. A native change on a maintenance
-          # branch has to mint an APK. An OTA there would target a runtime
-          # that no installed binary has.
-          if [[ "$EVENT" = "release" ]]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$EVENT" = "workflow_dispatch" && "$BUILD_INPUT" = "true" ]]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$MSG" == *-apk ]]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$EVENT" = "push" && "$stream" = "true" && "$NATIVE_CHANGED" = "true" ]]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Validate release tag
-        if: github.event_name == 'release'
-        env:
-          GITHUB_SHA: ${{ github.sha }}
-          TAG: ${{ github.event.release.tag_name }}
-          TARGET: ${{ github.event.release.target_commitish }}
-          VERSION: ${{ steps.info.outputs.version }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
-        run: |
-          node "$GITHUB_WORKSPACE/.github/scripts/validate-release-tag.js" \
-            "$TAG" "$VERSION" "$PRERELEASE"
-          bash "$GITHUB_WORKSPACE/.github/scripts/require-release-branch.sh" "$TAG" "$TARGET"
+          # Each app has its own versionCode sequence and both need the
+          # complete tag history to number a build.
+          VERSION_CODE=$(VERSION="$VERSION" node -e "const {execFileSync}=require('node:child_process'); const {androidBuildNumber}=require('./scripts/release-policy.js'); const tags=execFileSync('git',['tag','--list'],{encoding:'utf8'}).trim().split(/\s+/); const n=androidBuildNumber(process.env.VERSION,tags); if(n == null || n < 1) { console.error('Cannot determine Android build number from the complete release history'); process.exit(1); } process.stdout.write(String(n))")
+          {
+            echo "version=$VERSION"
+            echo "channel=$CHANNEL"
+            echo "prerelease=$PRERELEASE"
+            echo "is_release=$IS_RELEASE"
+            echo "ota=$OTA"
+            echo "version_code=$VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
+          echo "App: $CHANNEL  Version: $VERSION  Code: $VERSION_CODE  Release: $IS_RELEASE  OTA: $OTA"
 
   analyze:
     if: '!github.event.deleted'
@@ -232,7 +146,7 @@ jobs:
           JARS="$RUNNER_TEMP/ordo-native-jars"
           mkdir -p "$JARS"
           fetch() {
-            curl -fsSL --retry 3 -o "$JARS/$2" "$1"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$JARS/$2" "$1"
             echo "$3  $JARS/$2" | sha256sum -c -
           }
           fetch https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar json.jar \
@@ -252,7 +166,7 @@ jobs:
       - name: Verify reader persistence and native log configuration
         run: pnpm --filter @ordo/mobile test:reader-performance
 
-      - name: Verify saved server URLs stay on this app's tier
+      - name: Verify saved server URLs stay on this app's backend
         run: node scripts/test-hosting.cjs
         working-directory: apps/mobile
 
@@ -296,134 +210,18 @@ jobs:
           /tmp/gitleaks dir --redact --no-banner --max-decode-depth 0 --max-target-megabytes 2
           /tmp/gitleaks git --redact --no-banner --max-decode-depth 0 --max-target-megabytes 2 --log-opts="-n 200"
 
-  ota:
-    needs: [detect, analyze, supply-chain]
-    # Publishes a JS-only update to this stream's channel:
-    #   release/x.y.z → stable or preview, fixed to the installed package
-    # Native fingerprint changes and commits marked -apk build an APK.
-    # Feature branches never OTA (last-write-wins would clobber the stream).
-    # Forks never OTA even if they have a main branch.
-    if: >-
-      github.repository == 'axoletlabs/ordo' &&
-      github.event_name == 'push' &&
-        startsWith(github.ref, 'refs/heads/release/') &&
-        needs.detect.outputs.should_build != 'true'
-    concurrency:
-      group: ci-ota-${{ github.ref }}-publish
-      cancel-in-progress: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      EXPO_UPDATES_CHANNEL: ${{ needs.detect.outputs.updates_channel }}
-      ORDO_APP_VARIANT: ${{ needs.detect.outputs.app_variant }}
-      ORDO_BUILD_BRANCH: ${{ github.ref_name }}
-      APP_VERSION: ${{ needs.detect.outputs.version }}
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v5
-
-      # expo-updates compares OTA createdAt to the APK's embedded commitTime
-      # (stamped during :app:createReleaseUpdatesResources). Publishing while
-      # that task is still running makes Check report "up to date".
-      - name: Wait for in-flight APK
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/wait-for-in-flight-apk.sh" "$GITHUB_REF_NAME"
-
-      - name: Resolve the actual APK runtime after the build finishes
-        id: runtime
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BASELINE_SHA: ${{ needs.detect.outputs.baseline_sha }}
-          EXTRA_RUNTIMES: ${{ needs.detect.outputs.extra_runtime_versions }}
-        run: |
-          RUNTIME=$(bash "$GITHUB_WORKSPACE/.github/scripts/apk-embedded-runtime.sh" --sha "$BASELINE_SHA" --branch "$GITHUB_REF_NAME")
-          if [[ ! "$RUNTIME" =~ ^[a-f0-9]{40}$ ]]; then
-            echo "::error::No successful APK runtime for the fingerprint baseline; refusing an unreachable OTA"
-            exit 1
-          fi
-          echo "versions=$RUNTIME $EXTRA_RUNTIMES" >> "$GITHUB_OUTPUT"
-
-      - name: Setup pnpm and Node.js
-        uses: ./.github/actions/setup-pnpm-node
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build shared package
-        run: pnpm --filter @ordo/shared build
-
-      # Prebuild so the fingerprint matches the APK build (which also runs
-      # prebuild). Without this, bareNativeDir (android/) differs and the
-      # OTA update gets a different runtime version than the installed binary.
-      - name: Expo prebuild
-        working-directory: apps/mobile
-        run: pnpm exec expo prebuild --platform android --no-install
-
-      # Install eas-cli via npm to avoid pnpm's unapproved-build-script gate
-      # (eas-cli pulls dtrace-provider, whose build script pnpm would reject).
-      - name: Install EAS CLI
-        run: npm install -g eas-cli@24.8.0
-
-      - name: Ensure the updates channel exists
-        working-directory: apps/mobile
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/ensure-updates-channel.sh"
-
-      - name: Publish update
-        working-directory: apps/mobile
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          CHANNEL: ${{ needs.detect.outputs.updates_channel }}
-          EXTRA_RUNTIMES: ${{ steps.runtime.outputs.versions }}
-        run: |
-          case "$CHANNEL" in
-            stable) ENVIRONMENT=production ;;
-            preview) ENVIRONMENT=preview ;;
-            *) echo "::error::Development cannot publish OTA"; exit 1 ;;
-          esac
-          # Pin to a shipped APK runtime when detect's hash is not the
-          # hash Gradle baked in, or when extra.ordo / scripts drifted.
-          # --auto would publish detect's fingerprint — a runtime no
-          # installed binary uses — and devices would never see it.
-          if [[ -z "${EXTRA_RUNTIMES//[[:space:]]/}" ]]; then
-            echo "::error::No verified APK runtime; refusing an unreachable OTA"
-            exit 1
-          fi
-          # Validate the entire list before publishing any update.
-          for runtime in $EXTRA_RUNTIMES; do
-            [[ "$runtime" =~ ^[a-f0-9]{40}$ ]] || exit 1
-          done
-          declare -A published=()
-          bundle_args=()
-          for runtime in $EXTRA_RUNTIMES; do
-            [[ -n "${published[$runtime]+x}" ]] && continue
-            published[$runtime]=1
-            echo "Publishing JS to APK runtime ${runtime}"
-            ORDO_OTA_RUNTIME_VERSION="$runtime" eas update \
-              --channel "$CHANNEL" --platform android --non-interactive \
-              --environment "$ENVIRONMENT" "${bundle_args[@]}" \
-              --message "JS for APK runtime ${runtime}"
-            bundle_args=(--skip-bundler)
-          done
-
+  # Manual test build of the current version: one arm64 APK as an Actions
+  # artifact. Nothing is published and nothing reaches a phone.
   build_apk:
     needs: [detect, analyze, supply-chain]
-    # Development and branch APK artifact builds. Published releases use the
-    # build_abi matrix + assemble_release, which produce the same artifacts
-    # (ordo-apk-<channel>, android-runtime-version) roughly twice as fast.
-    if: github.repository == 'axoletlabs/ordo' && needs.detect.outputs.should_build == 'true' && needs.detect.outputs.is_release != 'true'
+    if: github.repository == 'axoletlabs/ordo' && github.event_name == 'workflow_dispatch' && inputs.build_apk == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
     env:
-      EXPO_UPDATES_CHANNEL: ${{ needs.detect.outputs.updates_channel }}
-      ORDO_APP_VARIANT: ${{ needs.detect.outputs.app_variant }}
-      ORDO_BUILD_BRANCH: ${{ github.ref_name }}
+      EXPO_UPDATES_CHANNEL: ${{ needs.detect.outputs.channel }}
+      ORDO_APP_VARIANT: ${{ needs.detect.outputs.channel }}
       ORDO_ENABLE_CCACHE: '1'
       CCACHE_DIR: /home/runner/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -483,11 +281,9 @@ jobs:
         run: pnpm --filter @ordo/shared build
 
       - name: Install EAS CLI
-        if: needs.detect.outputs.app_variant != 'development'
         run: npm install -g eas-cli@24.8.0
 
       - name: Ensure the updates channel exists
-        if: needs.detect.outputs.app_variant != 'development'
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -500,20 +296,12 @@ jobs:
       - name: Verify OTA channel embedded
         working-directory: apps/mobile
         run: |
-          CHANNEL="${{ needs.detect.outputs.updates_channel }}"
-          if [[ "$CHANNEL" == "development" ]]; then
-            if grep -q "expo-channel-name" android/app/src/main/AndroidManifest.xml; then
-              echo "::error::Development APK must not contain an OTA channel"
-              exit 1
-            fi
-          else
-            grep -q "expo-channel-name" android/app/src/main/AndroidManifest.xml
-            grep -q "$CHANNEL" android/app/src/main/AndroidManifest.xml
-          fi
+          grep -q "expo-channel-name" android/app/src/main/AndroidManifest.xml
+          grep -q "$EXPO_UPDATES_CHANNEL" android/app/src/main/AndroidManifest.xml
 
       # Hash before Gradle compiles. expo-updates otherwise fingerprints
       # after modules like masked-view rewrite their own sources, so the
-      # APK runtime would not match detect / eas update --auto.
+      # APK runtime would not match eas update.
       - name: Fingerprint Android runtime
         working-directory: apps/mobile
         run: |
@@ -529,7 +317,7 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/restore-upload-keystore.sh"
 
-      - name: Build APK (CI artifact, arm64 only)
+      - name: Build APK (arm64 only)
         working-directory: apps/mobile/android
         run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a -Pandroid.versionCode=${{ needs.detect.outputs.version_code }}
 
@@ -541,44 +329,27 @@ jobs:
         env:
           VERSION: ${{ needs.detect.outputs.version }}
           BASE_CODE: ${{ needs.detect.outputs.version_code }}
-          IS_RELEASE: ${{ needs.detect.outputs.is_release }}
         run: |
-          args=()
-          [[ "$IS_RELEASE" == "true" ]] && args+=(--release)
           python3 .github/scripts/verify-apks.py apps/mobile/android/app/build/outputs/apk/release \
             --version "$VERSION" --base-code "$BASE_CODE" \
-            --runtime "$EXPO_UPDATES_FINGERPRINT_OVERRIDE" --channel "$EXPO_UPDATES_CHANNEL" "${args[@]}"
+            --runtime "$EXPO_UPDATES_FINGERPRINT_OVERRIDE" --channel "$EXPO_UPDATES_CHANNEL"
 
-      # apk-embedded-runtime.sh downloads this artifact to route later OTAs;
-      # keep it long enough to cover APKs still in users' hands.
-      - name: Upload verified Android runtime version
-        uses: actions/upload-artifact@v6
-        with:
-          name: android-runtime-version
-          path: ${{ runner.temp }}/android-runtime-version.txt
-          retention-days: 90
-          overwrite: true
-
-      # CI APKs are ephemeral; published APKs live on the GitHub Release.
       - name: Upload APK artifact
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: ordo-apk-${{ needs.detect.outputs.updates_channel }}
+          name: ordo-apk-${{ needs.detect.outputs.channel }}
           path: apps/mobile/android/app/build/outputs/apk/release/*.apk
-          retention-days: 1
+          retention-days: 7
           overwrite: true
 
-  # Published releases: one runner per ABI instead of one runner compiling
-  # every ABI serially. Each job builds a single-ABI unsigned APK; the
-  # assemble_release job merges them into the universal APK, signs all five
-  # with the real upload key (which never leaves this workflow's last job)
-  # and runs the same verify-apks.py gate the monolithic build used.
+  # A tag builds one runner per ABI instead of one runner compiling every ABI
+  # serially. Each job builds a single-ABI APK signed with a throwaway key;
+  # assemble_release merges them into the universal APK, signs all five with
+  # the real upload key (which never leaves this workflow) and verifies them.
   build_abi:
     needs: [detect, analyze, supply-chain]
-    if: >-
-      github.repository == 'axoletlabs/ordo' &&
-        (needs.detect.outputs.is_release == 'true' || inputs.force_release_matrix == true)
+    if: github.repository == 'axoletlabs/ordo' && needs.detect.outputs.is_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -588,9 +359,8 @@ jobs:
       matrix:
         abi: [armeabi-v7a, arm64-v8a, x86, x86_64]
     env:
-      EXPO_UPDATES_CHANNEL: ${{ needs.detect.outputs.updates_channel }}
-      ORDO_APP_VARIANT: ${{ needs.detect.outputs.app_variant }}
-      ORDO_BUILD_BRANCH: ${{ github.ref_name }}
+      EXPO_UPDATES_CHANNEL: ${{ needs.detect.outputs.channel }}
+      ORDO_APP_VARIANT: ${{ needs.detect.outputs.channel }}
       ORDO_ENABLE_CCACHE: '1'
       CCACHE_DIR: /home/runner/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -652,11 +422,9 @@ jobs:
         run: pnpm --filter @ordo/shared build
 
       - name: Install EAS CLI
-        if: needs.detect.outputs.app_variant != 'development'
         run: npm install -g eas-cli@24.8.0
 
       - name: Ensure the updates channel exists
-        if: needs.detect.outputs.app_variant != 'development'
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -669,16 +437,8 @@ jobs:
       - name: Verify OTA channel embedded
         working-directory: apps/mobile
         run: |
-          CHANNEL="${{ needs.detect.outputs.updates_channel }}"
-          if [[ "$CHANNEL" == "development" ]]; then
-            if grep -q "expo-channel-name" android/app/src/main/AndroidManifest.xml; then
-              echo "::error::Development APK must not contain an OTA channel"
-              exit 1
-            fi
-          else
-            grep -q "expo-channel-name" android/app/src/main/AndroidManifest.xml
-            grep -q "$CHANNEL" android/app/src/main/AndroidManifest.xml
-          fi
+          grep -q "expo-channel-name" android/app/src/main/AndroidManifest.xml
+          grep -q "$EXPO_UPDATES_CHANNEL" android/app/src/main/AndroidManifest.xml
 
       - name: Fingerprint Android runtime
         working-directory: apps/mobile
@@ -729,14 +489,10 @@ jobs:
           overwrite: true
 
   # Merge the per-ABI APKs into the universal APK, sign everything with the
-  # upload key, verify, and publish the same artifacts the monolithic
-  # build_apk used to produce (same names; release and OTA scripts are
-  # unchanged consumers).
+  # upload key and verify. The release job publishes these exact artifacts.
   assemble_release:
     needs: [detect, analyze, supply-chain, build_abi]
-    if: >-
-      github.repository == 'axoletlabs/ordo' &&
-        (needs.detect.outputs.is_release == 'true' || inputs.force_release_matrix == true)
+    if: github.repository == 'axoletlabs/ordo' && needs.detect.outputs.is_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -813,35 +569,30 @@ jobs:
           python3 .github/scripts/verify-apks.py "$RUNNER_TEMP/release" \
             --version "$VERSION" --base-code "$BASE_CODE" \
             --runtime "$(cat "$RUNNER_TEMP/abi/abi-arm64-v8a/android-runtime-version.txt")" \
-            --channel "${{ needs.detect.outputs.updates_channel }}" --release
+            --channel "${{ needs.detect.outputs.channel }}" --release
 
       - name: Upload verified Android runtime version
         uses: actions/upload-artifact@v6
         with:
           name: android-runtime-version
           path: ${{ runner.temp }}/abi/abi-arm64-v8a/android-runtime-version.txt
-          retention-days: 90
+          retention-days: 1
           overwrite: true
 
-      # Same artifact name and APK filenames the monolithic build produced;
-      # rename-release-apks.sh and the release job are unchanged.
       - name: Upload APK artifact
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: ordo-apk-${{ needs.detect.outputs.updates_channel }}
+          name: ordo-apk-${{ needs.detect.outputs.channel }}
           path: ${{ runner.temp }}/release/*.apk
           retention-days: 1
           overwrite: true
-
 
   package_server:
     needs: [detect, analyze, supply-chain]
     if: github.repository == 'axoletlabs/ordo' && needs.detect.outputs.is_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
 
@@ -867,82 +618,182 @@ jobs:
         run: |
           bash .github/scripts/package-server-archive.sh \
             "${{ needs.detect.outputs.version }}" \
-            "${{ github.event.release.tag_name }}" \
+            "${{ github.ref_name }}" \
             "${{ github.sha }}" \
             "$RUNNER_TEMP/server-release"
 
-      - name: Upload server archive to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload server archive artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ordo-server
+          path: ${{ runner.temp }}/server-release/*
+          retention-days: 1
+          overwrite: true
+
+  # Opt-in OTA, marked on the tag by the ship command. The bundle is published
+  # under the runtime of the APK this run just built, and only after this
+  # commit's fingerprint is proven equal to it, so it can never land on a
+  # binary with a different native layer. Installs on older binaries update
+  # through the in-app APK updater instead.
+  ota:
+    needs: [detect, assemble_release]
+    if: >-
+      github.repository == 'axoletlabs/ordo' &&
+      needs.detect.outputs.is_release == 'true' &&
+      needs.detect.outputs.ota == 'true'
+    concurrency:
+      group: ci-ota-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EXPO_UPDATES_CHANNEL: ${{ needs.detect.outputs.channel }}
+      ORDO_APP_VARIANT: ${{ needs.detect.outputs.channel }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download the APK runtime
+        uses: actions/download-artifact@v6
+        with:
+          name: android-runtime-version
+          path: ${{ runner.temp }}/runtime
+
+      - name: Setup pnpm and Node.js
+        uses: ./.github/actions/setup-pnpm-node
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared package
+        run: pnpm --filter @ordo/shared build
+
+      # Prebuild so the fingerprint matches the APK build (which also runs
+      # prebuild). Without this, bareNativeDir (android/) differs and the
+      # update would get a different runtime version than the binary.
+      - name: Expo prebuild
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install
+
+      - name: Prove this JS matches the APK's native layer
+        working-directory: apps/mobile
         run: |
-          TAG="${{ github.event.release.tag_name }}"
-          DIR="$RUNNER_TEMP/server-release"
-          ok=0
-          for attempt in 1 2 3; do
-            if bash .github/scripts/upload-release-assets.sh "$TAG" "$DIR"/ordo-server-v*.tar.gz "$DIR"/ordo-server-v*.tar.gz.sha256; then
-              ok=1
-              break
-            fi
-            echo "release upload failed (attempt ${attempt}), retrying..."
-            sleep 5
-          done
-          if [[ "$ok" != 1 ]]; then
-            echo "::error::Could not upload the server archive to ${TAG}"
+          APK_RUNTIME="$(tr -d '[:space:]' < "$RUNNER_TEMP/runtime/android-runtime-version.txt")"
+          HASH="$(node "$GITHUB_WORKSPACE/.github/scripts/generate-android-fingerprint.js" --platform android | jq -r '.hash')"
+          if [[ ! "$APK_RUNTIME" =~ ^[a-f0-9]{40}$" || "$HASH" != "$APK_RUNTIME" ]]; then
+            echo "::error::JS fingerprint $HASH does not match the APK runtime $APK_RUNTIME; refusing an OTA"
             exit 1
           fi
-          {
-            echo "## Server archive"
-            find "$DIR" -maxdepth 1 -name 'ordo-server-v*.tar.gz' -printf '%f\n' | sort | sed 's/^/- /'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "ORDO_OTA_RUNTIME_VERSION=$APK_RUNTIME" >> "$GITHUB_ENV"
+          echo "OTA targets APK runtime $APK_RUNTIME"
 
+      - name: Install EAS CLI
+        run: npm install -g eas-cli@24.8.0
+
+      - name: Ensure the updates channel exists
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ensure-updates-channel.sh"
+
+      - name: Publish update
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CHANNEL: ${{ needs.detect.outputs.channel }}
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          case "$CHANNEL" in
+            stable) ENVIRONMENT=production ;;
+            preview) ENVIRONMENT=preview ;;
+          esac
+          eas update \
+            --channel "$CHANNEL" --platform android --non-interactive \
+            --environment "$ENVIRONMENT" \
+            --message "JS for v$VERSION (APK runtime $ORDO_OTA_RUNTIME_VERSION)"
+
+  # Everything is built and verified: create the GitHub release with every
+  # asset at once. The release does not exist until this job succeeds, so the
+  # website and the in-app updater never see a half-attached release.
   release:
-    # build_apk covers branch/dev builds, assemble_release the published
-    # matrix path; exactly one of them runs for a release.
-    needs: [detect, build_apk, assemble_release, package_server]
-    # Attaches APKs to the GitHub Release that triggered this run.
-    # Stable (Latest): tag vX.Y.Z, pre-release unchecked.
-    # Preview (pre-release): tag vX.Y.Z-preview.N, pre-release checked.
-    # Exactly one of build_apk / assemble_release runs for a release, so the
-    # other is skipped — and a job that needs a skipped job is skipped itself
-    # unless its condition opts out with !cancelled(). Gate on the result of
-    # whichever builder ran, or the APKs never reach the release (seen on
-    # v0.4.0-preview.1).
+    needs: [detect, assemble_release, package_server]
     if: >-
       !cancelled() &&
+      github.repository == 'axoletlabs/ordo' &&
       needs.detect.outputs.is_release == 'true' &&
-      (needs.build_apk.result == 'success' || needs.assemble_release.result == 'success')
+      needs.assemble_release.result == 'success' &&
+      needs.package_server.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Download APK artifact
         uses: actions/download-artifact@v6
         with:
-          name: ordo-apk-${{ needs.detect.outputs.updates_channel }}
+          name: ordo-apk-${{ needs.detect.outputs.channel }}
           path: apk
+
+      - name: Download server archive artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: ordo-server
+          path: server
 
       - name: Rename APKs
         env:
           VERSION: ${{ needs.detect.outputs.version }}
-          VARIANT: ${{ needs.detect.outputs.app_variant }}
-        run: bash .github/scripts/rename-release-apks.sh apk "$VERSION" "$VARIANT"
+          APP: ${{ needs.detect.outputs.channel }}
+        run: bash .github/scripts/rename-release-apks.sh apk "$VERSION" "$APP"
 
-      - name: Upload to release
+      # The ship command writes the release notes into the tag; the hidden
+      # OTA marker is stripped before publishing.
+      - name: Write release notes from the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git tag -l --format='%(contents)' "$TAG" | grep -vx '<!-- ota -->' > "$RUNNER_TEMP/notes.md" || true
+          if [[ -z "$(sed '/^\s*$/d' "$RUNNER_TEMP/notes.md")" ]]; then
+            echo "No notes on $TAG" > "$RUNNER_TEMP/notes.md"
+          fi
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.detect.outputs.version }}
+          PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+        run: |
+          TITLE="$(node "$GITHUB_WORKSPACE/.github/scripts/validate-release-tag.js" --title "$VERSION")"
+          ARGS=(--title "$TITLE" --notes-file "$RUNNER_TEMP/notes.md")
+          [[ "$PRERELEASE" == "true" ]] && ARGS+=(--prerelease)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" "${ARGS[@]}"
+          else
+            gh release create "$TAG" --verify-tag "${ARGS[@]}"
+          fi
+
+      - name: Attach APKs and the server archive
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.event.release.tag_name }}"
-          bash .github/scripts/upload-release-assets.sh "$TAG" apk/ordo*.apk
+          bash .github/scripts/upload-release-assets.sh "${{ github.ref_name }}" apk/ordo*.apk server/ordo-server-v*.tar.gz server/ordo-server-v*.tar.gz.sha256
 
-      # The site's download links are generated from the latest releases, so
-      # tell it to redeploy now instead of waiting for its polling cron.
-      - name: Notify the website about the new release
+      - name: Summary
         env:
-          GH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          OTA: ${{ needs.detect.outputs.ota }}
         run: |
-          gh api -X POST "repos/axoletlabs/ordo-website/dispatches" \
-            -f event_type=ordo-release \
-            -f "client_payload[tag]=${{ github.event.release.tag_name }}"
+          {
+            echo "## $TAG"
+            echo "- App: ${{ needs.detect.outputs.channel }} (${{ needs.detect.outputs.version }}, code ${{ needs.detect.outputs.version_code }})"
+            echo "- OTA: $OTA"
+            echo "- Assets:"
+            find apk server -maxdepth 1 -type f \( -name '*.apk' -o -name '*.tar.gz' -o -name '*.sha256' \) -printf '  - %f\n' | sort
+          } >> "$GITHUB_STEP_SUMMARY"
