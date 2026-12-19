@@ -1,8 +1,8 @@
 const { withAndroidManifest } = require('expo/config-plugins');
 
 // Channels (baked into the APK; EAS Update publishes to the same name):
-//   stable / preview — fixed app identities, never switched in-app
-// Development binaries disable expo-updates and have no subscription.
+//   stable / preview — Ordo and Ordo Preview, fixed app identities, never
+//   switched in-app. Both apps receive OTA updates.
 // The runtime reads the channel from `expo-channel-name` in the request-headers
 // map (meta-data UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY). A request without
 // it is rejected by EAS ("channel-name: Required"). EAS Build injects this

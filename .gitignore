@@ -81,3 +81,6 @@ yarn-error.log*
 
 # machine-local agent state (gh cli state, ui-audit scratch; per-VPS, never committed)
 .local/
+
+# machine-local ship steps (which backend to deploy, how to update the website)
+scripts/ship.local.json

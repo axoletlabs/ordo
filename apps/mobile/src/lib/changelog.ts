@@ -50,8 +50,8 @@ export type ChangelogBlock =
 export type ChangelogMark = "installed" | "available" | "early";
 
 /**
- * Which published releases a changelog reader lists. Stable reads its own
- * line only; Preview also reads the stable history; Development reads all.
+ * Which published releases a changelog reader lists. Ordo reads its own
+ * line only; Ordo Preview also reads the stable history.
  * Update offers keep the stricter releaseMatchesVariant filter.
  */
 export function changelogVisible(release: VersionedRelease, variant: AppVariant): boolean {

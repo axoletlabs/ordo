@@ -10,7 +10,6 @@ export interface GithubApkAsset {
 
 /** Select only this version's official APKs, in the device's ABI order. */
 export function selectReleaseApk(assets: GithubApkAsset[], version: string, architectures: string[], variant: AppVariant = "stable"): GithubApkAsset | null {
-  if (variant === "development") return null;
   const prefix = `${APP_VARIANTS[variant].apkPrefix}-v${version}`;
   const uploaded = assets.filter((asset) =>
     asset.state === "uploaded" && typeof asset.browser_download_url === "string" &&

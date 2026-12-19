@@ -71,6 +71,18 @@ apps/mobile       Expo app
 - [Server setup guide](docs/SERVER-SETUP.md): install, every wizard question, systemd, HTTPS, backups, troubleshooting, and a prompt for an AI agent
 - [Diagnostics](docs/diagnostics.md): how to record and share a diagnostics report, and what it can contain
 
+## Releasing
+
+main is the only branch. A release is a tag on main; pushes never publish anything.
+
+```bash
+pnpm ship preview   # next Ordo Preview (vX.Y.Z-preview.N): builds, publishes, deploys the preview backend, updates the site
+pnpm ship stable    # the line being previewed as Ordo (vX.Y.Z): same, to production
+pnpm ship preview --ota   # also push the JS to Ordo Preview installs whose native layer matches; skip for big releases
+```
+
+The command drafts the notes from the commits since the last release, tags, pushes, waits for CI, and verifies the published release. It needs `gh` signed in and, for the deploy and website steps, a `scripts/ship.local.json` (never committed) with the commands for each app.
+
 ## Reporting security issues
 
 Please report privately through [GitHub security advisories](https://github.com/axoletlabs/ordo/security/advisories/new) rather than opening a public issue.

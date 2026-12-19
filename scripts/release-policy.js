@@ -1,17 +1,19 @@
 "use strict";
 
-// One policy for CI, Expo config, the app updater, and self-hosted releases.
+// One policy for CI, the Expo config, the app updater and the ship command.
+// main is the only branch. A release is a tag on main: vX.Y.Z (stable) or
+// vX.Y.Z-preview.N (preview). Both apps ship from the same source.
 const NUMBER = "(?:0|[1-9][0-9]*)";
 const RELEASE_VERSION_RE = new RegExp(
   `^v?(${NUMBER}\\.${NUMBER}\\.${NUMBER})(?:-(preview)(?:\\.(${NUMBER}))?)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`,
 );
 
 // Fixed native identities. Never choose an app's update stream from a preference
-// or from an OTA manifest: it belongs to the installed binary.
+// or from an OTA manifest: it belongs to the installed binary. The package
+// names are the apps' identity on phones and must never change.
 const APP_VARIANTS = {
-  stable: { name: "ordo", package: "com.axolet.ordo", channel: "stable", apkPrefix: "ordo" },
-  preview: { name: "ordo (preview)", package: "com.axolet.ordo.preview", channel: "preview", apkPrefix: "ordo-preview" },
-  development: { name: "ordo (dev)", package: "com.axolet.ordo.development", channel: null, apkPrefix: "ordo-development" },
+  stable: { name: "Ordo", package: "com.axolet.ordo", channel: "stable", apkPrefix: "ordo" },
+  preview: { name: "Ordo Preview", package: "com.axolet.ordo.preview", channel: "preview", apkPrefix: "ordo-preview" },
 };
 
 function appVariantForPackage(packageName) {
@@ -20,7 +22,7 @@ function appVariantForPackage(packageName) {
 
 function releaseMatchesVariant(release, variant) {
   const classified = classifyReleaseVersion(release.version);
-  if (!classified || variant === "development") return false;
+  if (!classified) return false;
   return variant === "preview"
     ? classified.channel === "preview" && !!release.prerelease
     : variant === "stable" && classified.kind === "stable" && !release.prerelease;
@@ -78,24 +80,37 @@ function isNewerVersion(candidate, current) {
   return compareVersions(candidate, current) > 0;
 }
 
-// Preview APK build numbers must never fall backwards across release lines:
-// Android refuses to replace an installed versionCode with a lower one, so a
-// line that restarted at Preview 1 could not upgrade the previous line's
-// previews in place. Each line starts after every preview code earlier lines
-// shipped; the release pipeline test holds this table against tag history.
-const PREVIEW_CODE_BASES = { "0.3": 2, "0.4": 8 };
+// Android refuses to replace an installed versionCode with a lower one, so
+// Preview build numbers must never fall backwards, even across release lines:
+// each line starts after every preview code earlier lines shipped. The first
+// two lines are pinned; later lines derive their base from the tag history
+// (the release policy test holds this against real tags).
+const PREVIEW_CODE_BASES = { "0.1": 0, "0.2": 0, "0.3": 2, "0.4": 8 };
 
 function releaseLineOf(value) {
   const classified = typeof value === "string" ? classifyReleaseVersion(value) : value;
   return classified ? classified.version.split("-")[0].split(".").slice(0, 2).join(".") : null;
 }
 
-/** Stable/Preview Android versionCode. Stable uses the full stable tag history. */
+function previewCodeBase(line, tags) {
+  if (Object.hasOwn(PREVIEW_CODE_BASES, line)) return PREVIEW_CODE_BASES[line];
+  if (!Array.isArray(tags)) return null;
+  let highest = null;
+  for (const tag of tags) {
+    const classified = classifyReleaseVersion(tag);
+    if (!classified || classified.channel !== "preview") continue;
+    const earlier = releaseLineOf(classified);
+    if (compareVersions(earlier, line) >= 0 || !Object.hasOwn(PREVIEW_CODE_BASES, earlier)) continue;
+    highest = Math.max(highest ?? 0, PREVIEW_CODE_BASES[earlier] + (classified.number ?? 0));
+  }
+  return highest == null ? null : highest + 1;
+}
+
+/** Stable/Preview Android versionCode. Both need the complete tag history. */
 function androidBuildNumber(value, tags) {
   const classified = typeof value === "string" ? classifyReleaseVersion(value) : value;
-  if (!classified) return null;
+  if (!classified || !Array.isArray(tags)) return null;
   if (classified.kind === "stable") {
-    if (!Array.isArray(tags)) return null;
     const versions = [...new Set(tags.map(classifyReleaseVersion)
       .filter((tag) => tag?.kind === "stable").map((tag) => tag.version))];
     // A shallow or incomplete checkout must not silently reuse a build number.
@@ -109,7 +124,8 @@ function androidBuildNumber(value, tags) {
     return versions.length + 1;
   }
   if (classified.channel !== "preview") return null;
-  return (PREVIEW_CODE_BASES[releaseLineOf(classified)] ?? 0) + (classified.number ?? 0);
+  const base = previewCodeBase(releaseLineOf(classified), tags);
+  return base == null ? null : base + (classified.number ?? 0);
 }
 
 function easUpdatesChannel(version) {
@@ -117,37 +133,17 @@ function easUpdatesChannel(version) {
   return classified ? (classified.kind === "stable" ? "stable" : "preview") : null;
 }
 
-function releaseLineBranch(version) {
-  const classified = classifyReleaseVersion(version);
-  return classified ? `release/${classified.version.split("-")[0]}` : null;
-}
-
-function resolveUpdatesChannel(version, branch) {
-  if (!classifyReleaseVersion(version)) return null;
-  branch = branch?.replace(/^refs\/heads\//, "");
-  if (!branch) return easUpdatesChannel(version);
-  if (branch === "main") return "development";
-  if (branch.startsWith("release/")) {
-    return branch === releaseLineBranch(version) ? easUpdatesChannel(version) : null;
-  }
-  return "development";
-}
-
-function validateReleaseBranch(tag, target) {
-  const expected = releaseLineBranch(tag);
-  if (!expected) return `Tag '${tag}' is not vX.Y.Z. Version releases use a release/x.y.z branch.`;
-  if (String(target ?? "").trim().replace(/^refs\/heads\//, "") !== expected) {
-    return `Publish ${tag} from ${expected}. main does not publish version releases. Push the commit to ${expected}, then tag it there.`;
-  }
-  return null;
+/** The app a version ships as: the version alone decides. */
+function resolveUpdatesChannel(version) {
+  return easUpdatesChannel(version);
 }
 
 function validateReleaseTag(tag, version, prerelease) {
   if (tag !== `v${version}`) return `Release tag '${tag}' does not match app version 'v${version}'`;
   const classified = classifyReleaseVersion(version);
   if (!classified || classified.version !== version) return `App version '${version}' must be X.Y.Z or X.Y.Z-preview[.N]`;
-  if (prerelease && classified.kind !== "prerelease") return `GitHub pre-releases must use a preview tag (got '${version}')`;
-  if (!prerelease && classified.kind !== "stable") return `Stable GitHub releases must use a plain X.Y.Z tag (got '${version}')`;
+  if (prerelease && classified.kind !== "prerelease") return `Preview releases must use a preview version (got '${version}')`;
+  if (!prerelease && classified.kind !== "stable") return `Stable releases must use a plain X.Y.Z version (got '${version}')`;
   return null;
 }
 
@@ -172,11 +168,47 @@ function selectNativeUpdate(releases, current, variant) {
   return best;
 }
 
+/** GitHub release title for a version. */
+function releaseTitle(version) {
+  const classified = classifyReleaseVersion(version);
+  if (!classified) return null;
+  return classified.channel === "preview"
+    ? `Ordo ${classified.version.split("-")[0]} Preview ${classified.number ?? 0}`
+    : `Ordo ${classified.version}`;
+}
+
+/**
+ * The next preview version to ship from main. A prepared version that was
+ * never tagged ships as is; otherwise the preview number moves up, and a
+ * main that already ships a stable version opens the next line's first preview.
+ */
+function nextPreviewVersion(version, tags) {
+  const classified = classifyReleaseVersion(version);
+  if (!classified) return null;
+  const tagged = new Set(tags);
+  const [major, minor, patch] = classified.version.split("-")[0].split(".").map(Number);
+  if (classified.channel === "preview") {
+    if (!tagged.has(`v${classified.version}`)) return classified.version;
+    return `${major}.${minor}.${patch}-preview.${(classified.number ?? 0) + 1}`;
+  }
+  if (tagged.has(`v${classified.version}`)) return `${major}.${minor + 1}.0-preview.1`;
+  return null;
+}
+
+/** The stable version that ships from main: the line being previewed. */
+function stableVersionFor(version, tags) {
+  const classified = classifyReleaseVersion(version);
+  if (!classified) return null;
+  const stable = classified.version.split("-")[0];
+  return new Set(tags).has(`v${stable}`) ? null : stable;
+}
+
 module.exports = {
   APP_VARIANTS, appVariantForPackage, releaseMatchesVariant,
   classifyReleaseVersion, parseVersion, compareVersions, isNewerVersion,
   PREVIEW_CODE_BASES, releaseLineOf, androidBuildNumber,
-  easUpdatesChannel, releaseLineBranch, resolveUpdatesChannel,
-  validateReleaseBranch, validateReleaseTag, isEarlyRelease,
+  easUpdatesChannel, resolveUpdatesChannel,
+  validateReleaseTag, isEarlyRelease,
   compareReleaseCandidates, selectNativeUpdate,
+  releaseTitle, nextPreviewVersion, stableVersionFor,
 };

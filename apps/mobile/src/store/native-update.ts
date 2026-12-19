@@ -147,7 +147,7 @@ function currentVersion(): string {
 }
 
 function isSupported(): boolean {
-  return Platform.OS === "android" && !__DEV__ && APP_VARIANT !== "development";
+  return Platform.OS === "android" && !__DEV__;
 }
 
 function releaseIsEligible(release: NativeRelease): boolean {

@@ -4,12 +4,6 @@
     "appVersionSource": "local"
   },
   "build": {
-    "development": {
-      "distribution": "internal",
-      "android": { "buildType": "apk" },
-      "environment": "development",
-      "env": { "ORDO_APP_VARIANT": "development" }
-    },
     "preview": {
       "extends": "stable",
       "distribution": "internal",

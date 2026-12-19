@@ -1,25 +1,23 @@
 /**
  * Cloud vs self-host. Fresh installs talk to ordo Cloud. A saved self-host
  * URL is kept; Cloud API hosts are always the HTTPS Cloud origin of this
- * app's tier (stable / preview / development), never another tier's.
+ * app (Ordo or Ordo Preview), never the other app's.
  */
 import { APP_VARIANT } from "./app-variant";
 
 /**
- * Hosted API origin per app variant: stable ships the prod door, the preview
- * and development apps get -preview / -dev doors of the same name.
- * Trailing slashes are not part of the origin.
+ * Hosted API origin per app: Ordo ships the live door, Ordo Preview the
+ * preview door of the same name. Trailing slashes are not part of the origin.
  */
 const CLOUD_SERVER_URLS = {
   stable: "https://ordo-cloud.axolet.com",
   preview: "https://ordo-cloud-preview.axolet.com",
-  development: "https://ordo-cloud-dev.axolet.com",
 } as const;
 
 /** Hosted API origin for this build. */
 export const CLOUD_SERVER_URL: string = CLOUD_SERVER_URLS[APP_VARIANT];
 
-/** Every hosted API hostname, mapped to its tier's canonical origin. */
+/** Every hosted API hostname, mapped to its app's canonical origin. */
 const CLOUD_API_ORIGINS: Readonly<Record<string, string>> = {
   // legacy prod host, DNS removed — kept so saved URLs migrate to the stable origin
   "api.ordo.axolet.com": CLOUD_SERVER_URLS.stable,
@@ -29,9 +27,6 @@ const CLOUD_API_ORIGINS: Readonly<Record<string, string>> = {
   "api-ordo-preview.axolet.com": CLOUD_SERVER_URLS.preview,
   "ordo-api-preview.axolet.com": CLOUD_SERVER_URLS.preview,
   "ordo-cloud-preview.axolet.com": CLOUD_SERVER_URLS.preview,
-  "api-ordo-dev.axolet.com": CLOUD_SERVER_URLS.development,
-  "ordo-api-dev.axolet.com": CLOUD_SERVER_URLS.development,
-  "ordo-cloud-dev.axolet.com": CLOUD_SERVER_URLS.development,
 };
 
 const CLOUD_ORIGINS = new Set<string>(Object.values(CLOUD_API_ORIGINS));
@@ -54,7 +49,7 @@ function originOf(raw: string): string | null {
 
 /**
  * Origin for a typed server URL. Cloud API hosts always become the HTTPS
- * Cloud origin of their tier so cleartext cannot be used against ordo Cloud.
+ * Cloud origin of their app so cleartext cannot be used against ordo Cloud.
  */
 export function canonicalizeServerUrl(raw: string): string | null {
   let value = raw.trim();
@@ -86,13 +81,13 @@ export function hostingDisplayName(url: string): string {
 
 /**
  * Keep whatever the client already stored, except a Cloud origin that belongs
- * to another tier. Cloud hosts cannot be entered as self-host targets, so such
- * a saved value is only the default an older build persisted — before the
- * tiers split, every variant defaulted to the stable door — and following it
- * would keep a preview or development install on the stable backend. Those
- * move to this app's tier; the signed-in session does not follow (auth.ts
- * drops a session saved against a different server), which is correct because
- * each tier is a separate account database. Empty / missing falls back to the
+ * to the other app. Cloud hosts cannot be entered as self-host targets, so
+ * such a saved value is only the default an older build persisted — before
+ * the apps split, every build defaulted to the live door — and following it
+ * would keep a preview install on the live backend. Those move to this app's
+ * own backend; the signed-in session does not follow (auth.ts drops a
+ * session saved against a different server), which is correct because each
+ * backend is a separate account database. Empty / missing falls back to the
  * default.
  */
 export function resolvePersistedServerUrl(

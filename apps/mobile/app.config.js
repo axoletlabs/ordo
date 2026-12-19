@@ -33,14 +33,15 @@ const gitHash = git("rev-parse HEAD");
 const gitHashShort = git("rev-parse --short HEAD");
 const gitDirty = git("status --porcelain").length > 0;
 
-// CI extra-publishes the same JS onto older APK fingerprints. eas update has
-// no --runtime-version flag, so the job sets this to that APK's raw hash.
+// The OTA job publishes under the runtime of the APK built from this commit,
+// so the bundle can only land on a binary with the same native layer.
 const otaRuntime = process.env.ORDO_OTA_RUNTIME_VERSION;
 const version = "0.4.0-preview.5";
-const branch = process.env.ORDO_BUILD_BRANCH || git("branch --show-current") || "main";
-const variant = process.env.ORDO_APP_VARIANT || resolveUpdatesChannel(version, branch);
-if (!variant || !Object.hasOwn(APP_VARIANTS, variant)) throw new Error(`Invalid app variant or version ${version} for branch ${branch}`);
-if (variant !== "development" && easUpdatesChannel(version) !== variant) {
+// The version alone picks the app: a preview version builds Ordo Preview, a
+// plain one builds Ordo. CI sets ORDO_APP_VARIANT only to assert the same.
+const variant = process.env.ORDO_APP_VARIANT || resolveUpdatesChannel(version);
+if (!variant || !Object.hasOwn(APP_VARIANTS, variant)) throw new Error(`Invalid app version ${version}`);
+if (easUpdatesChannel(version) !== variant) {
   throw new Error(`Version ${version} cannot build the ${variant} app`);
 }
 const identity = APP_VARIANTS[variant];
@@ -72,8 +73,8 @@ module.exports = {
   },
   newArchEnabled: true,
   updates: {
-    enabled: variant !== "development",
-    ...(updatesChannel ? { requestHeaders: { "expo-channel-name": updatesChannel } } : {}),
+    enabled: true,
+    requestHeaders: { "expo-channel-name": updatesChannel },
     url: "https://u.expo.dev/c044b586-2816-42c7-b564-bef8556e21da",
     // JS downloads OTA updates silently; native launch selects the cached
     // bundle automatically. ON_LOAD would duplicate the background fetch.
@@ -87,7 +88,7 @@ module.exports = {
     [
       "expo-local-authentication",
       {
-        faceIDPermission: "Allow ordo to use Face ID to unlock protected folders.",
+        faceIDPermission: "Allow Ordo to use Face ID to unlock protected folders.",
       },
     ],
     [
@@ -101,8 +102,8 @@ module.exports = {
     [
       "expo-image-picker",
       {
-        photosPermission: "Allow ordo to access your photos to set a profile picture.",
-        cameraPermission: "Allow ordo to take a photo for your profile picture.",
+        photosPermission: "Allow Ordo to access your photos to set a profile picture.",
+        cameraPermission: "Allow Ordo to take a photo for your profile picture.",
       },
     ],
     [

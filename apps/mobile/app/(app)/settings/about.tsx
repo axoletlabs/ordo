@@ -35,7 +35,7 @@ export default function AboutScreen() {
   // Download progress must not rebuild the entire About screen.
   const nativeRelease = useNativeUpdateStore((state) => state.release);
   const [changelogOpen, setChangelogOpen] = React.useState(false);
-  const variant = APP_VARIANT === "stable" ? null : APP_VARIANT === "preview" ? "Preview" : "Development";
+  const variant = APP_VARIANT === "preview" ? "Preview" : null;
 
   return (
     <SettingsPage title="About">
@@ -52,7 +52,7 @@ export default function AboutScreen() {
         </View>
 
         <SettingsGroup label="Updates" compact>
-          {APP_VARIANT !== "development" ? <OtaUpdateCard /> : null}
+          <OtaUpdateCard />
           <SettingRow icon="newspaper-outline" label="What's new"
             value={nativeRelease ? releaseName(nativeRelease.version) : undefined}
             onPress={() => setChangelogOpen(true)} showChevron />

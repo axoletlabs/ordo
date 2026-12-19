@@ -45,7 +45,7 @@ export default function BuildDetailsScreen() {
         <SettingsGroup label="Installed app" compact
           footer={build.gitDirty ? "Built from a working copy with uncommitted changes." : undefined}>
           <SettingRow icon="pricetag-outline" label="Version" value={releaseName(build.version)} />
-          <SettingRow icon="flask-outline" label="Variant" value={APP_VARIANT === "stable" ? "Stable" : APP_VARIANT === "preview" ? "Preview" : "Development"} />
+          <SettingRow icon="flask-outline" label="Variant" value={APP_VARIANT === "stable" ? "Stable" : "Preview"} />
         </SettingsGroup>
         <SettingsGroup label="Source">
           <SettingRow icon="pricetag-outline" label="Bundle version" value={releaseName(build.releaseVersion)} />

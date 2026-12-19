@@ -16,6 +16,7 @@
     "db:generate": "turbo run db:generate",
     "deploy:server": "node scripts/deploy-server.js",
     "deploy:server:update": "node scripts/deploy-server.js update",
+    "ship": "node scripts/ship.mjs",
     "clean": "turbo run clean && rimraf node_modules"
   },
   "devDependencies": {
