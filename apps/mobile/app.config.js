@@ -36,7 +36,7 @@ const gitDirty = git("status --porcelain").length > 0;
 // The OTA job publishes under the runtime of the APK built from this commit,
 // so the bundle can only land on a binary with the same native layer.
 const otaRuntime = process.env.ORDO_OTA_RUNTIME_VERSION;
-const version = "0.4.0-preview.6";
+const version = "0.4.0-preview.7";
 // The version alone picks the app: a preview version builds Ordo Preview, a
 // plain one builds Ordo. CI sets ORDO_APP_VARIANT only to assert the same.
 const variant = process.env.ORDO_APP_VARIANT || resolveUpdatesChannel(version);
