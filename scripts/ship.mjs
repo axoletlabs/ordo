@@ -185,12 +185,17 @@ if (!yes) {
 }
 
 // --- Commit, tag, push ------------------------------------------------------------
-say("\nCommitting the version and tagging...");
-const bumped = appConfig.replace(/^const version = "[^"]+";$/m, `const version = "${version}";`);
-if (bumped === appConfig) fail("Version line not found; nothing was changed.");
-fs.writeFileSync(APP_CONFIG, bumped);
-run("git", ["add", "apps/mobile/app.config.js"]);
-run("git", ["commit", "-m", `release: ${version}`]);
+const alreadyAtVersion = currentVersion === version;
+if (alreadyAtVersion) {
+  say(`\nmain already carries ${version}; tagging HEAD.`);
+} else {
+  say("\nCommitting the version and tagging...");
+  const bumped = appConfig.replace(/^const version = "[^"]+";$/m, `const version = "${version}";`);
+  if (bumped === appConfig) fail("Version line not found; nothing was changed.");
+  fs.writeFileSync(APP_CONFIG, bumped);
+  run("git", ["add", "apps/mobile/app.config.js"]);
+  run("git", ["commit", "-m", `release: ${version}`]);
+}
 const messageFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ordo-tag-")), "message");
 fs.writeFileSync(messageFile, `${version}\n\n${notes}\n${ota ? "\n<!-- ota -->\n" : ""}`);
 run("git", ["tag", "-a", tag, "-F", messageFile]);
@@ -222,7 +227,7 @@ say(`Published ${tag} with ${assetCount} assets.`);
 if (!flags.has("--skip-deploy")) {
   if (deployCommand) {
     say(`\nDeploying ${app.name} ${version} to the ${channel} backend...`);
-    if (!live("/bin/sh", ["-c", `"${deployCommand}" "${tag}"`])) fail(`Deploy failed after ${tag} was published. Finish it by hand: ${deployCommand} ${tag}`);
+    if (!live("/bin/sh", ["-c", `${deployCommand} "${tag}"`])) fail(`Deploy failed after ${tag} was published. Finish it by hand: ${deployCommand} ${tag}`);
     say("Deployed.");
   } else {
     say(`\nNo deploy command for ${channel} in scripts/ship.local.json; deploy by hand.`);
@@ -231,7 +236,7 @@ if (!flags.has("--skip-deploy")) {
 if (!flags.has("--skip-website")) {
   if (websiteCommand) {
     say("\nUpdating the website...");
-    if (!live("/bin/sh", ["-c", `"${websiteCommand}" "${tag}"`])) fail(`The website update failed after ${tag} was published. Finish it by hand: ${websiteCommand} ${tag}`);
+    if (!live("/bin/sh", ["-c", `${websiteCommand} "${tag}"`])) fail(`The website update failed after ${tag} was published. Finish it by hand: ${websiteCommand} ${tag}`);
     say("Website updated.");
   } else {
     say("\nNo website command in scripts/ship.local.json; update the site by hand.");

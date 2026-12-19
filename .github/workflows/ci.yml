@@ -43,6 +43,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # actions/checkout replaces an annotated tag with a lightweight one
+      # pointing at the commit, which drops the notes and the OTA marker.
+      # Fetch the real tag object back.
+      - name: Fetch the tag annotation
+        run: git fetch --force origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+
       - name: Gather trigger info
         id: info
         env:
@@ -732,6 +738,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      # See detect: restore the annotated tag the checkout peeled away.
+      - name: Fetch the tag annotation
+        run: git fetch --force origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
 
       - name: Download APK artifact
         uses: actions/download-artifact@v6
